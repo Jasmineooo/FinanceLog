@@ -100,6 +100,7 @@ input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
 .down{color:var(--down)}
 .flat{color:var(--text2)}
 .warn{color:var(--warn)}
+.stale{color:var(--warn) !important}
 button.primary{
   width:100%;background:var(--primary);color:var(--on-primary);border-radius:12px;
   padding:13px;font-weight:700;font-size:15px;
@@ -912,13 +913,31 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       else { t.market += m; t.cost += costCents(p); t.count += 1; }
     });
     t.pnl = t.market - t.cost;
+    var maxAsOf = '';
     state.accounts.forEach(function (a) {
       if (a.dayPnl !== null && a.dayPnl !== undefined && isFinite(a.dayPnl)) {
         t.day += Math.round(a.dayPnl * 100);
         t.hasDay = true;
+        var d = String(a.dayPnlAsOf || '').slice(0, 10);
+        if (d > maxAsOf) maxAsOf = d;
       }
     });
+    t.dayAsOf = maxAsOf;
+    t.dayIsToday = maxAsOf === bjToday();
+    // 有账户还停在更早的录入日，合计里就混了旧数字
+    t.dayStale = state.accounts.filter(function (a) {
+      return a.dayPnl !== null && a.dayPnl !== undefined &&
+        String(a.dayPnlAsOf || '').slice(0, 10) !== maxAsOf;
+    }).length;
     return t;
+  }
+
+  // 盈亏录入的日期未必是今天，标签要说实话
+  function dayLabelOf(asOf) {
+    if (!asOf) return '当日';
+    if (asOf === bjToday()) return '今日';
+    if (asOf === dayStr(-1)) return '昨日';
+    return asOf.slice(5) + ' 当日';
   }
 
   function accountTotals(accId) {
@@ -1073,7 +1092,10 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
     var dayEl = $('ovDay');
     if (t.hasDay) {
-      dayEl.innerHTML = fmtSigned(t.day) + '<small>今日盈亏 · 来自截图</small>';
+      var lab = dayLabelOf(t.dayAsOf);
+      var sub = lab === '今日' ? '来自截图' : '今天还没更新';
+      if (t.dayStale) sub += ' · ' + t.dayStale + ' 个账户未更新';
+      dayEl.innerHTML = fmtSigned(t.day) + '<small' + (lab === '今日' ? '' : ' class="stale"') + '>' + lab + '盈亏 · ' + sub + '</small>';
       dayEl.className = 'day mono ' + toneOf(t.day);
     } else {
       dayEl.textContent = '今日盈亏 未录入';
@@ -1124,7 +1146,8 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         row.className = 'accrow';
         var dayTxt = (a.dayPnl === null || a.dayPnl === undefined)
           ? '<span class="flat">今日 —</span>'
-          : '<span class="' + toneOf(a.dayPnl) + '">今日 ' + fmtSigned(a.dayPnl * 100) + '</span>';
+          : '<span class="' + toneOf(a.dayPnl) + (dayLabelOf(a.dayPnlAsOf) === '今日' ? '' : ' stale') + '">' +
+            dayLabelOf(a.dayPnlAsOf) + ' ' + fmtSigned(a.dayPnl * 100) + '</span>';
         row.innerHTML =
           '<div class="an"><b>' + esc(a.name) + '</b><span>' + esc(a.broker || kindLabel(a.kind)) + ' · ' + at.count + ' 个持仓</span></div>' +
           '<div class="av"><b>' + fmtMoney(at.all) + '</b>' + dayTxt + '</div>';
@@ -2436,7 +2459,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         '<div class="kvline"><span>总资产</span><b>' + fmtMoney(at.all) + '</b></div>' +
         '<div class="kvline"><span>持仓 / 现金</span><b>' + fmtMoney(at.market) + ' / ' + fmtMoney(at.cash) + '</b></div>' +
         '<div class="kvline"><span>累计盈亏</span><b class="' + toneOf(at.pnl) + '">' + fmtSigned(at.pnl) + '</b></div>' +
-        '<div class="kvline"><span>今日盈亏（截图）</span><b class="' + (a.dayPnl == null ? 'flat' : toneOf(a.dayPnl)) + '">' +
+        '<div class="kvline"><span>' + (a.dayPnl == null ? '今日盈亏' : dayLabelOf(a.dayPnlAsOf) + '盈亏') + '（截图）</span><b class="' + (a.dayPnl == null ? 'flat' : toneOf(a.dayPnl)) + '">' +
         (a.dayPnl == null ? '未录入' : fmtSigned(a.dayPnl * 100)) + '</b></div>' +
         '<div class="row"><button class="ghost" data-act="rename">改名称</button>' +
         '<button class="ghost" data-act="daypnl">填今日盈亏</button>' +

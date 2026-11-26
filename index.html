@@ -99,6 +99,7 @@ input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
 .up{color:var(--up)}
 .down{color:var(--down)}
 .flat{color:var(--text2)}
+.warn{color:var(--warn)}
 button.primary{
   width:100%;background:var(--primary);color:var(--on-primary);border-radius:12px;
   padding:13px;font-weight:700;font-size:15px;
@@ -220,6 +221,31 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 .radio label small{display:block;color:var(--text2);font-size:11.5px;margin-top:1px}
 .radio label.on{border-color:var(--primary);background:var(--primary-soft)}
 
+/* ---------- 风险结构 ---------- */
+.rrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.rrow:first-child{border-top:0}
+.rrow .dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px}
+.rrow .nm{flex:1;color:var(--text)}
+.rrow .val{font-variant-numeric:tabular-nums;font-weight:700;width:54px;text-align:right}
+.rrow .tgt{color:var(--text2);font-variant-numeric:tabular-nums;width:66px;text-align:right;font-size:12.5px}
+.rrow .dl{font-variant-numeric:tabular-nums;width:62px;text-align:right;font-size:12.5px}
+.risknote{font-size:12.5px;line-height:1.7;color:var(--text2);margin-top:9px}
+.risknote b{color:var(--text)}
+.rrow.pick{cursor:pointer}
+.rrow.pick:active{opacity:.65}
+.rrow .arw{color:var(--text3);font-size:11px;line-height:1;margin-left:2px}
+.rlist{margin-top:6px;border-top:1px dashed var(--line);padding-top:5px}
+.ritem{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line);cursor:pointer}
+.ritem:first-child{border-top:0}
+.ritem:active{opacity:.65}
+.ritem .rl{flex:1;min-width:0}
+.ritem .rn{font-size:13.5px;font-weight:600;display:flex;gap:5px;align-items:center;min-width:0}
+.ritem .rn em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ritem .rm{font-size:11.5px;color:var(--text2);margin-top:1px;font-variant-numeric:tabular-nums}
+.ritem .rr{text-align:right;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.ritem .rv{font-size:13px;font-weight:600}
+.ritem .rp{font-size:11.5px;margin-top:1px}
+
 /* ---------- 设置 ---------- */
 .kvline{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:7px 0;border-top:1px solid var(--line)}
 .kvline:first-child{border-top:0}
@@ -280,6 +306,13 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         <div class="chead"><span>资产分布</span><span class="r" id="distHint"></span></div>
         <div class="bar" id="distBar"></div>
         <div class="legend" id="distLegend"></div>
+      </div>
+
+      <div class="card" id="riskCard">
+        <div class="chead"><span>风险结构</span><span class="r" id="riskHint"></span></div>
+        <div class="bar" id="riskBar"></div>
+        <div id="riskRows"></div>
+        <div class="risknote" id="riskNote"></div>
       </div>
 
       <div class="card">
@@ -379,6 +412,26 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       </div>
 
       <div class="card">
+        <div class="chead"><span>风控目标</span><span class="r" id="riskSetState"></span></div>
+        <div class="grid3">
+          <label class="field"><span>安全 %</span><input type="number" min="0" max="100" step="1" inputmode="decimal" id="rsSafe" placeholder="—"></label>
+          <label class="field"><span>中风险 %</span><input type="number" min="0" max="100" step="1" inputmode="decimal" id="rsMid" placeholder="—"></label>
+          <label class="field"><span>高风险 %</span><input type="number" min="0" max="100" step="1" inputmode="decimal" id="rsHigh" placeholder="—"></label>
+        </div>
+        <div class="grid2">
+          <label class="field"><span>容差（±百分点）</span><input type="number" min="0" max="50" step="1" inputmode="decimal" id="rsTol" value="5"></label>
+          <label class="field"><span>单标集中度阈值 %</span><input type="number" min="0" max="100" step="1" inputmode="decimal" id="rsConc" value="25"></label>
+        </div>
+        <button class="primary" id="rsSave" style="margin-top:12px">保存风控设置</button>
+        <p class="hint">三档合计需要等于 100；留空表示暂不设目标，只显示实际占比。债券、货基这类默认不参与集中度提醒，可以在持仓里逐个改。</p>
+        <div class="row" id="rsPresets">
+          <button class="ghost" data-p="40,40,20">保守</button>
+          <button class="ghost" data-p="30,40,30">均衡</button>
+          <button class="ghost" data-p="20,30,50">进取</button>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="chead"><span>数据</span><span class="r" id="dataHint"></span></div>
         <div id="dataInfo"></div>
         <div class="row">
@@ -441,6 +494,14 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     cash:   { label: '现金',     short: '现',  unit: '元', color: '#90A0B7' }
   };
   var TYPE_KEYS = ['stock', 'etf', 'fund', 'option', 'cash'];
+
+  // 风控三档：安全 / 中风险 / 高风险
+  var RISK_KEYS = ['safe', 'mid', 'high'];
+  var RISK = {
+    safe: { label: '安全', color: '#2E9E6B' },
+    mid: { label: '中风险', color: '#D9A441' },
+    high: { label: '高风险', color: '#DE4B4B' }
+  };
 
   var $ = function (id) { return document.getElementById(id); };
   var toastTimer = null;
@@ -592,7 +653,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       v: 1,
       accounts: [],
       positions: [],
-      settings: { visionModel: '' },
+      settings: { visionModel: '', risk: { safe: null, mid: null, high: null, tolerance: 5, concentration: 25 } },
       meta: { createdAt: nowISO(), updatedAt: nowISO(), lastImportAt: null }
     };
   }
@@ -628,6 +689,8 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       currentPrice: Math.round(numOr(p.currentPrice, 0)),
       available: p.available == null ? null : numOr(p.available, null),
       note: String(p.note || ''),
+      risk: RISK[p.risk] ? p.risk : '',
+      exempt: p.exempt === true ? true : (p.exempt === false ? false : null),
       updatedAt: p.updatedAt || nowISO(),
       source: p.source === 'image' ? 'image' : 'manual'
     };
@@ -665,12 +728,16 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     out.positions = (Array.isArray(s.positions) ? s.positions : []).filter(Boolean).map(normPosition)
       .filter(function (p) { return accIds[p.accountId]; });
     var st = s.settings && typeof s.settings === 'object' ? s.settings : {};
-    out.settings = { visionModel: String(st.visionModel || '').trim() };
+    out.settings = {
+      visionModel: String(st.visionModel || '').trim(),
+      risk: normRiskSettings(st.risk)
+    };
     var meta = s.meta && typeof s.meta === 'object' ? s.meta : {};
     out.meta = {
       createdAt: meta.createdAt || nowISO(),
       updatedAt: meta.updatedAt || nowISO(),
-      lastImportAt: meta.lastImportAt || null
+      lastImportAt: meta.lastImportAt || null,
+      risk: meta.risk && typeof meta.risk === 'object' ? meta.risk : null
     };
     return out;
   }
@@ -699,6 +766,28 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
     draft.meta = draft.meta || {};
     draft.meta.updatedAt = nowISO();
+
+    // 顺带算一份风控快照，工作台直接读取，避免两边各写一套判定规则
+    try {
+      var rv = riskView(draft);
+      var worst = null;
+      rv.over.forEach(function (k) {
+        if (!worst || Math.abs(rv.delta[k]) > Math.abs(worst.d)) worst = { k: k, d: rv.delta[k] };
+      });
+      draft.meta.risk = {
+        at: nowISO(),
+        denom: rv.denom,
+        pct: {
+          safe: Math.round(rv.pct.safe * 10) / 10,
+          mid: Math.round(rv.pct.mid * 10) / 10,
+          high: Math.round(rv.pct.high * 10) / 10
+        },
+        warn: worst ? (RISK[worst.k].label + ' ' + rv.pct[worst.k].toFixed(1) + '%，' +
+          (worst.d > 0 ? '超出目标 ' : '低于目标 ') + Math.abs(worst.d).toFixed(1) + ' 个点') : '',
+        maxName: rv.max ? rv.max.name : '',
+        maxPct: rv.max ? Math.round(rv.max.pct * 10) / 10 : 0
+      };
+    } catch (e) {}
 
     var hist = readHistory();
     hist.push({ at: Date.now(), data: JSON.parse(before) });
@@ -794,6 +883,106 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       if (!d) return true;
       return dayDiff(d, today) >= STALE_DAYS;
     });
+  }
+
+  /* ================= 风控 ================= */
+
+  function normRiskSettings(r) {
+    r = r && typeof r === 'object' ? r : {};
+    var num = function (v) {
+      var n = numOrNull(v);
+      if (n === null) return null;
+      return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
+    };
+    var tol = num(r.tolerance);
+    var conc = num(r.concentration);
+    return {
+      safe: num(r.safe),
+      mid: num(r.mid),
+      high: num(r.high),
+      tolerance: tol === null ? 5 : tol,
+      concentration: conc === null ? 25 : conc
+    };
+  }
+
+  // 按名称与类型推断档位；用户在编辑器里指定的档位优先
+  function autoRisk(p) {
+    var n = String(p.name || '');
+    if (p.type === 'cash') return 'safe';
+    if (/债|货币|存单|同业|理财|国债|短融/.test(n)) return 'safe';
+    if (p.type === 'option' || p.type === 'stock') return 'high';
+    if (p.type === 'etf') {
+      return /黄金|沪深300|中证500|中证1000|纳指|纳斯达克|标普|宽基|全指/.test(n) ? 'mid' : 'high';
+    }
+    if (p.type === 'fund') {
+      return /混合|平衡|偏债|固收/.test(n) ? 'mid' : 'high';
+    }
+    return 'mid';
+  }
+
+  function riskOf(p) {
+    return RISK[p.risk] ? p.risk : autoRisk(p);
+  }
+
+  // 债券、货基这类单只金额大也不构成集中度风险
+  function autoExempt(p) {
+    return p.type === 'cash' || /债|货币|存单|同业|理财|国债|短融/.test(String(p.name || ''));
+  }
+
+  function exemptOf(p) {
+    if (p.exempt === true || p.exempt === false) return p.exempt;
+    return autoExempt(p);
+  }
+
+  function riskView(src) {
+    var st = src || state;
+    var cfg = (st.settings && st.settings.risk) || {};
+    var buckets = { safe: 0, mid: 0, high: 0 };
+    var denom = 0;
+    var max = null;
+
+    (st.positions || []).forEach(function (p) {
+      if (!p) return;
+      var m = Math.abs(mvCents(p));   // 期权卖方按绝对值计风险敞口
+      denom += m;
+      buckets[p.type === 'cash' ? 'safe' : riskOf(p)] += m;
+      if (p.type !== 'cash' && !exemptOf(p) && (!max || m > max.cents)) {
+        max = { name: p.name, cents: m };
+      }
+    });
+
+    var pct = {};
+    var target = {};
+    var delta = {};
+    var over = [];
+    var hasTarget = true;
+    var tol = cfg.tolerance == null ? 5 : Number(cfg.tolerance);
+
+    RISK_KEYS.forEach(function (k) {
+      pct[k] = denom ? buckets[k] / denom * 100 : 0;
+      var v = cfg[k];
+      if (v === null || v === undefined || v === '' || !isFinite(Number(v))) {
+        target[k] = null;
+        delta[k] = null;
+        hasTarget = false;
+        return;
+      }
+      target[k] = Number(v);
+      delta[k] = pct[k] - target[k];
+      if (Math.abs(delta[k]) > tol + 0.001) over.push(k);
+    });
+
+    return {
+      denom: denom,
+      buckets: buckets,
+      pct: pct,
+      target: target,
+      delta: delta,
+      over: over,
+      hasTarget: hasTarget,
+      tolerance: tol,
+      max: max ? { name: max.name, cents: max.cents, pct: denom ? max.cents / denom * 100 : 0 } : null
+    };
   }
 
   /* ================= 渲染 · 总览 ================= */
@@ -892,6 +1081,120 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       bjParts(state.meta.updatedAt ? new Date(state.meta.updatedAt) : Date.now()).min;
   }
 
+  // 展开某一档的明细，点具体标的直接跳到持仓并展开编辑
+  function buildRiskDetail(rv) {
+    var box = document.createElement('div');
+    box.className = 'rlist';
+    var items = state.positions.filter(function (p) {
+      return (p.type === 'cash' ? 'safe' : riskOf(p)) === riskOpen;
+    }).sort(function (a, b) {
+      return Math.abs(mvCents(b)) - Math.abs(mvCents(a));
+    });
+
+    if (!items.length) {
+      box.innerHTML = '<div class="empty">这一档还没有持仓</div>';
+      return box;
+    }
+
+    items.forEach(function (p) {
+      var m = Math.abs(mvCents(p));
+      var pnl = mvCents(p) - costCents(p);
+      var acc = getAccount(p.accountId);
+      var manual = RISK[p.risk] ? '<span class="tag">手动</span>' : '';
+      var item = document.createElement('div');
+      item.className = 'ritem';
+      item.innerHTML =
+        '<div class="rl"><div class="rn"><em>' + esc(p.name) + '</em>' +
+        '<span class="tag">' + TYPES[p.type].short + '</span>' + manual + '</div>' +
+        '<div class="rm">' + esc(acc ? acc.name : '未归属') + ' · 占比 ' +
+        (rv.denom ? (m / rv.denom * 100).toFixed(1) : '0.0') + '%</div></div>' +
+        '<div class="rr"><div class="rv">' + fmtMoney(m) + '</div>' +
+        (p.type === 'cash'
+          ? '<div class="rp flat">现金</div>'
+          : '<div class="rp ' + toneOf(pnl) + '">' + fmtSigned(pnl) + ' · ' + pctText(pnl, costCents(p)) + '</div>') +
+        '</div>';
+      item.addEventListener('click', function () {
+        posFilter.accountId = 'all';
+        editingId = p.id;
+        showView('positions');
+        var ed = document.querySelector('#posBody .editor');
+        if (ed) ed.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      box.appendChild(item);
+    });
+    return box;
+  }
+
+  function renderRisk() {
+    var rv = riskView();
+    var bar = $('riskBar');
+    var rows = $('riskRows');
+    bar.innerHTML = '';
+    rows.innerHTML = '';
+
+    if (!rv.denom) {
+      bar.innerHTML = '<i style="width:100%;background:var(--card2)"></i>';
+      rows.innerHTML = '<div class="empty">还没有持仓</div>';
+      $('riskHint').textContent = '';
+      $('riskNote').textContent = '';
+      return;
+    }
+
+    RISK_KEYS.forEach(function (k) {
+      if (rv.pct[k] <= 0) return;
+      var i = document.createElement('i');
+      i.style.width = Math.max(rv.pct[k], 1.2) + '%';
+      i.style.background = RISK[k].color;
+      bar.appendChild(i);
+    });
+
+    var worst = null;
+    RISK_KEYS.forEach(function (k) {
+      var row = document.createElement('div');
+      row.className = 'rrow pick';
+      var d = rv.delta[k];
+      var dTxt = '—';
+      var cls = 'flat';
+      if (d !== null) {
+        dTxt = (d > 0 ? '+' : '') + d.toFixed(1);
+        if (Math.abs(d) > rv.tolerance) {
+          cls = 'warn';
+          if (!worst || Math.abs(d) > Math.abs(worst.d)) worst = { k: k, d: d };
+        }
+      }
+      row.innerHTML =
+        '<em class="dot" style="background:' + RISK[k].color + '"></em>' +
+        '<span class="nm">' + RISK[k].label + '</span>' +
+        '<span class="val">' + rv.pct[k].toFixed(1) + '%</span>' +
+        '<span class="tgt">' + (rv.target[k] === null ? '未设' : rv.target[k] + '%') + '</span>' +
+        '<span class="dl ' + cls + '">' + dTxt + '</span>' +
+        '<span class="arw">' + (riskOpen === k ? '▾' : '›') + '</span>';
+      row.addEventListener('click', function () {
+        riskOpen = riskOpen === k ? null : k;
+        renderRisk();
+      });
+      rows.appendChild(row);
+    });
+
+    if (riskOpen) rows.appendChild(buildRiskDetail(rv));
+
+    $('riskHint').textContent = rv.hasTarget
+      ? (rv.over.length ? rv.over.length + ' 档超限' : '在目标内')
+      : '未设目标';
+
+    var note = $('riskNote');
+    if (!rv.hasTarget) {
+      note.innerHTML = '还没设定目标占比。去「设置 · 风控目标」填三档比例，这里会标出偏离和金额。';
+    } else if (worst) {
+      var amt = Math.abs(worst.d) / 100 * rv.denom;
+      note.innerHTML = '当前 <b>' + RISK[worst.k].label + '</b> 比目标' +
+        (worst.d > 0 ? '高' : '低') + ' <b>' + Math.abs(worst.d).toFixed(1) + '</b> 个百分点，约 <b>' +
+        fmtMoney(Math.round(amt)) + '</b>。';
+    } else {
+      note.textContent = '三档都在容差范围内，结构没跑偏。';
+    }
+  }
+
   function kindLabel(kind) {
     return { stock: '股票基金', option: '期权', fund: '基金理财', other: '其他' }[kind] || '账户';
   }
@@ -900,6 +1203,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
   var posFilter = { accountId: 'all' };
   var editingId = null;
+  var riskOpen = null;   // 风险结构里展开的档位
 
   function renderPositions() {
     var chips = $('posChips');
@@ -1041,6 +1345,22 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       '<label class="field"><span>金额（元）</span><input type="number" step="any" inputmode="decimal" data-f="cashamt" value="' + cashVal.toFixed(2) + '"></label>' +
       '</div>';
 
+    // 风险档位默认按名称/类型推断，可在这里改
+    var riskOpts = '<option value="">自动（' + RISK[autoRisk(p)].label + '）</option>' +
+      RISK_KEYS.map(function (k) {
+        return '<option value="' + k + '"' + (p.risk === k ? ' selected' : '') + '>' + RISK[k].label + '</option>';
+      }).join('');
+    var exVal = p.exempt === true ? 'yes' : (p.exempt === false ? 'no' : 'auto');
+    var riskFields =
+      '<div class="grid2">' +
+      '<label class="field"><span>风险等级</span><select data-f="risk">' + riskOpts + '</select></label>' +
+      '<label class="field"><span>集中度提醒</span><select data-f="exempt">' +
+      '<option value="auto"' + (exVal === 'auto' ? ' selected' : '') + '>自动（' + (autoExempt(p) ? '不参与' : '参与') + '）</option>' +
+      '<option value="yes"' + (exVal === 'yes' ? ' selected' : '') + '>不参与</option>' +
+      '<option value="no"' + (exVal === 'no' ? ' selected' : '') + '>参与</option>' +
+      '</select></label>' +
+      '</div>';
+
     box.innerHTML =
       '<div class="grid2">' +
       '<label class="field"><span>账户</span><select data-f="acc">' + accOptions + '</select></label>' +
@@ -1048,7 +1368,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       '</div>' +
       '<label class="field"><span>名称</span><input type="text" data-f="name" value="' + esc(p.name) + '"></label>' +
       '<label class="field"><span>代码（选填）</span><input type="text" data-f="symbol" value="' + esc(p.symbol) + '"></label>' +
-      priceFields + optFields +
+      priceFields + optFields + riskFields +
       '<div class="eactions"><button class="mini del">删除</button><button class="mini save">保存</button></div>';
 
     var typeSel = box.querySelector('[data-f="type"]');
@@ -1103,6 +1423,10 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         t.currentPrice = np;
         t.updatedAt = nowISO();
         t.source = 'manual';
+        var rk = val('risk', '');
+        t.risk = RISK[rk] ? rk : '';
+        var ex = val('exempt', 'auto');
+        t.exempt = ex === 'yes' ? true : (ex === 'no' ? false : null);
         if (nextType === 'option') {
           t.option = {
             direction: val('dir', 'long'),
@@ -1752,6 +2076,14 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     var hasBase = Boolean(String(ai.baseUrl || '').trim());
     $('visionState').textContent = visionModelName() ? '已配置' : '未配置';
 
+    var rc = state.settings.risk;
+    $('rsSafe').value = rc.safe === null ? '' : rc.safe;
+    $('rsMid').value = rc.mid === null ? '' : rc.mid;
+    $('rsHigh').value = rc.high === null ? '' : rc.high;
+    $('rsTol').value = rc.tolerance;
+    $('rsConc').value = rc.concentration;
+    $('riskSetState').textContent = (rc.safe !== null && rc.mid !== null && rc.high !== null) ? '已设置' : '未设目标';
+
     $('aiInfo').innerHTML =
       '<div class="kvline"><span>接口地址</span><b>' + esc(ai.baseUrl || '未设置') + '</b></div>' +
       '<div class="kvline"><span>API Key</span><b>' + (hasKey ? '已保存（' + String(ai.apiKey).slice(0, 4) + '****）' : '未设置') + '</b></div>' +
@@ -1806,7 +2138,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     $('pageTitle').textContent = { overview: '总览', positions: '持仓', import: '导入截图', accounts: '账户', settings: '设置' }[name] || '总览';
     if (name !== 'overview') $('pageSub').textContent = '';
     $('btnQuickAdd').hidden = name === 'settings' || name === 'import';
-    if (name === 'overview') renderOverview();
+    if (name === 'overview') { renderOverview(); renderRisk(); }
     if (name === 'positions') renderPositions();
     if (name === 'import') renderImport();
     if (name === 'accounts') renderAccounts();
@@ -2039,6 +2371,41 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
     // 价格
     $('priceApply').addEventListener('click', applyPrices);
+
+    // 风控目标
+    $('rsSave').addEventListener('click', function () {
+      var s = numOrNull($('rsSafe').value);
+      var m = numOrNull($('rsMid').value);
+      var h = numOrNull($('rsHigh').value);
+      var any = s !== null || m !== null || h !== null;
+      if (any && (s === null || m === null || h === null)) return toast('三档都要填，或者都留空');
+      if (any && Math.abs(s + m + h - 100) > 0.5) return toast('三档合计要等于 100，现在是 ' + (s + m + h));
+      var tol = numOrNull($('rsTol').value);
+      var conc = numOrNull($('rsConc').value);
+      var ok = commit(function (d) {
+        d.settings.risk = {
+          safe: s,
+          mid: m,
+          high: h,
+          tolerance: tol === null ? 5 : tol,
+          concentration: conc === null ? 25 : conc
+        };
+      });
+      if (ok) {
+        toast(any ? '风控目标已保存' : '已清空目标占比');
+        renderSettings();
+      }
+    });
+
+    $('rsPresets').querySelectorAll('[data-p]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var arr = b.getAttribute('data-p').split(',');
+        $('rsSafe').value = arr[0];
+        $('rsMid').value = arr[1];
+        $('rsHigh').value = arr[2];
+        toast('已填入，记得点保存');
+      });
+    });
 
     // 导出
     $('btnExport').addEventListener('click', exportJSON);

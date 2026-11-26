@@ -205,6 +205,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 .improw .note{font-size:11.5px;color:var(--text2);margin-top:4px}
 .improw .note.w{color:var(--warn)}
 .improw .g{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;margin-top:8px}
+.improw .g.two{grid-template-columns:1fr 1fr}
 .improw .g label{font-size:10.5px;color:var(--text2)}
 .improw .g input{width:100%;margin-top:3px;padding:7px 8px;font-size:13.5px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
 .improw .calc{font-size:11.5px;color:var(--text2);margin-top:7px;font-variant-numeric:tabular-nums}
@@ -373,7 +374,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
       <div class="card">
         <div class="chead"><span>批量更新价格</span><span class="r" id="priceHint"></span></div>
-        <textarea id="priceText" rows="4" placeholder="每行一条：名称 价格&#10;长江电力 31.80&#10;纳斯达克ETF华安 2.290"></textarea>
+        <textarea id="priceText" rows="4" placeholder="每行一条：名称 价格&#10;长江电力 31.80&#10;纳斯达克ETF华安 2.290&#10;基金填持仓金额：上银慧享利 337600"></textarea>
         <button class="ghost" id="priceApply" style="margin-top:9px">更新价格</button>
       </div>
 
@@ -613,13 +614,16 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
   function normPosition(p) {
     var type = TYPES[p.type] ? p.type : 'stock';
+    // amount 模式用于基金平台截图：没有数量与单价，只有持仓金额
+    var mode = p.mode === 'amount' ? 'amount' : 'shares';
     var out = {
       id: String(p.id || uid()),
       accountId: String(p.accountId || ''),
       type: type,
+      mode: mode,
       name: String(p.name || '').trim() || '未命名',
       symbol: String(p.symbol || '').trim(),
-      quantity: numOr(p.quantity, 0),
+      quantity: mode === 'amount' ? 1 : numOr(p.quantity, 0),
       costPrice: Math.round(numOr(p.costPrice, 0)),
       currentPrice: Math.round(numOr(p.currentPrice, 0)),
       available: p.available == null ? null : numOr(p.available, null),
@@ -628,7 +632,9 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       source: p.source === 'image' ? 'image' : 'manual'
     };
     if (type === 'option') out.option = normOption(p.option, out.name);
-    if (type === 'cash') {
+    // 金额制持仓的 cash（如余额宝）保留金额，不按「1 元 1 份」处理
+    if (type === 'cash' && mode !== 'amount') {
+      out.quantity = numOr(p.quantity, 0);
       out.costPrice = SCALE;
       out.currentPrice = SCALE;
     }
@@ -721,12 +727,15 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
   }
 
   function mvCents(p) {
+    // 金额制：currentPrice 直接存的是金额（元 × SCALE）
+    if (p.mode === 'amount') return Math.round((Number(p.currentPrice) || 0) / SCALE * 100);
     if (p.type === 'cash') return Math.round((Number(p.quantity) || 0) * 100);
     var q = Number(p.quantity) || 0;
     return Math.round(dirSign(p) * q * (Number(p.currentPrice) || 0) * posMult(p) / SCALE * 100);
   }
 
   function costCents(p) {
+    if (p.mode === 'amount') return Math.round((Number(p.costPrice) || 0) / SCALE * 100);
     if (p.type === 'cash') return Math.round((Number(p.quantity) || 0) * 100);
     var q = Number(p.quantity) || 0;
     return Math.round(dirSign(p) * q * (Number(p.costPrice) || 0) * posMult(p) / SCALE * 100);
@@ -940,22 +949,29 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         var pnl = m - costCents(p);
         var row = document.createElement('div');
         row.className = 'pos';
-        if (p.type === 'cash') {
+        if (p.type === 'cash' && p.mode !== 'amount') {
           row.innerHTML =
             '<div class="l"><div class="nm">可用资金<span class="tag">现</span></div>' +
             '<div class="meta">不计盈亏</div></div>' +
             '<div class="r"><div class="mv">' + fmtMoney(m) + '</div></div>';
+        } else if (p.type === 'cash') {
+          row.innerHTML =
+            '<div class="l"><div class="nm">' + esc(p.name) + '<span class="tag">现</span></div>' +
+            '<div class="meta">现金类 · 按金额记</div></div>' +
+            '<div class="r"><div class="mv">' + fmtMoney(m) + '</div></div>';
         } else {
           var sub = p.type === 'option'
             ? optionLine(p.option)
-            : fmtQty(p.quantity) + TYPES[p.type].unit + ' · 成本 ' + fmtPrice(p.costPrice) + ' · 现价 ' + fmtPrice(p.currentPrice);
+            : (p.mode === 'amount'
+              ? '持仓金额 · 成本 ' + fmtMoney(costCents(p))
+              : fmtQty(p.quantity) + TYPES[p.type].unit + ' · 成本 ' + fmtPrice(p.costPrice) + ' · 现价 ' + fmtPrice(p.currentPrice));
           row.innerHTML =
             '<div class="l"><div class="nm">' + esc(p.name) + '<span class="tag">' + TYPES[p.type].short + '</span></div>' +
             '<div class="meta">' + esc(sub) + '</div></div>' +
             '<div class="r"><div class="mv">' + fmtMoney(m) + '</div>' +
             '<div class="pl ' + toneOf(pnl) + '">' + fmtSigned(pnl) + ' · ' + pctText(pnl, costCents(p)) + '</div></div>';
         }
-        if (p.type !== 'cash') {
+        if (p.type !== 'cash' || p.mode === 'amount') {
           row.addEventListener('click', function () {
             editingId = editingId === p.id ? null : p.id;
             renderPositions();
@@ -988,7 +1004,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     var accOptions = sortedAccounts().map(function (a) {
       return '<option value="' + a.id + '"' + (a.id === p.accountId ? ' selected' : '') + '>' + esc(a.name) + '</option>';
     }).join('');
-    var typeOptions = TYPE_KEYS.filter(function (k) { return k !== 'cash'; }).map(function (k) {
+    var typeOptions = TYPE_KEYS.map(function (k) {
       return '<option value="' + k + '"' + (k === p.type ? ' selected' : '') + '>' + TYPES[k].label + '</option>';
     }).join('');
     var opt = p.option || {};
@@ -1004,6 +1020,17 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       '</div>'
     ) : '';
 
+    var priceFields = p.mode === 'amount'
+      ? ('<div class="grid2">' +
+        '<label class="field"><span>持仓金额</span><input type="number" step="any" inputmode="decimal" data-f="amount" value="' + (p.currentPrice / SCALE).toFixed(2) + '"></label>' +
+        '<label class="field"><span>成本金额</span><input type="number" step="any" inputmode="decimal" data-f="costamt" value="' + (p.costPrice / SCALE).toFixed(2) + '"></label>' +
+        '</div>')
+      : ('<div class="grid3">' +
+        '<label class="field"><span>数量</span><input type="number" step="any" inputmode="decimal" data-f="qty" value="' + fmtQty(p.quantity) + '"></label>' +
+        '<label class="field"><span>成本价</span><input type="number" step="any" inputmode="decimal" data-f="cost" value="' + fmtPrice(p.costPrice) + '"></label>' +
+        '<label class="field"><span>现价</span><input type="number" step="any" inputmode="decimal" data-f="price" value="' + fmtPrice(p.currentPrice) + '"></label>' +
+        '</div>');
+
     box.innerHTML =
       '<div class="grid2">' +
       '<label class="field"><span>账户</span><select data-f="acc">' + accOptions + '</select></label>' +
@@ -1011,11 +1038,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       '</div>' +
       '<label class="field"><span>名称</span><input type="text" data-f="name" value="' + esc(p.name) + '"></label>' +
       '<label class="field"><span>代码（选填）</span><input type="text" data-f="symbol" value="' + esc(p.symbol) + '"></label>' +
-      '<div class="grid3">' +
-      '<label class="field"><span>数量</span><input type="number" step="any" inputmode="decimal" data-f="qty" value="' + fmtQty(p.quantity) + '"></label>' +
-      '<label class="field"><span>成本价</span><input type="number" step="any" inputmode="decimal" data-f="cost" value="' + fmtPrice(p.costPrice) + '"></label>' +
-      '<label class="field"><span>现价</span><input type="number" step="any" inputmode="decimal" data-f="price" value="' + fmtPrice(p.currentPrice) + '"></label>' +
-      '</div>' + optFields +
+      priceFields + optFields +
       '<div class="eactions"><button class="mini del">删除</button><button class="mini save">保存</button></div>';
 
     box.querySelector('.mini.save').addEventListener('click', function (e) {
@@ -1025,10 +1048,22 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       var nextType = q('type').value;
       var name = q('name').value.trim();
       if (!name) return toast('名称不能空');
-      var qty = numOr(q('qty').value, NaN);
-      if (!isFinite(qty)) return toast('数量填一下');
-      var np = Math.round(numOr(q('price').value, 0) * SCALE);
-      var ncost = Math.round(numOr(q('cost').value, 0) * SCALE);
+
+      var isAmount = p.mode === 'amount';
+      var qty = 1;
+      var np = 0;
+      var ncost = 0;
+      if (isAmount) {
+        np = Math.round(numOr(val('amount', 0), 0) * SCALE);
+        ncost = Math.round(numOr(val('costamt', 0), 0) * SCALE);
+        if (!np) return toast('金额填一下');
+      } else {
+        qty = numOr(val('qty', 0), NaN);
+        if (!isFinite(qty)) return toast('数量填一下');
+        np = Math.round(numOr(val('price', 0), 0) * SCALE);
+        ncost = Math.round(numOr(val('cost', 0), 0) * SCALE);
+      }
+
       var ok = commit(function (d) {
         var t = d.positions.find(function (x) { return x.id === p.id; });
         if (!t) return;
@@ -1036,6 +1071,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         t.type = nextType;
         t.name = name;
         t.symbol = q('symbol').value.trim();
+        t.mode = isAmount ? 'amount' : 'shares';
         t.quantity = qty;
         t.costPrice = ncost;
         t.currentPrice = np;
@@ -1075,24 +1111,30 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
   var importImages = [];
   var draft = null;
 
-  var VISION_SYSTEM = '你是券商持仓截图识别助手。你只做抄录，不做估算：看不清就把字段填 null，并在 notes 里说明。只输出一个 JSON 对象，不要 Markdown，不要解释。';
+  var VISION_SYSTEM = '你是持仓截图抄录助手。你只做抄录，不做估算：看不清就把字段填 null，并在 notes 里说明。只输出一个 JSON 对象，不要 Markdown，不要解释。';
 
   var VISION_USER = [
-    '把这张券商 App 的持仓截图抄成 JSON。截图可能是股票/场内基金账户，也可能是期权账户。',
+    '把这张持仓截图抄成 JSON。先判断格式：',
+    '· 券商持仓页：有「数量 / 成本 / 现价」列，format 填 "broker"',
+    '· 基金平台持仓页（支付宝、天天基金、银行）：只有「名称 / 金额 / 日收益 / 持有收益 / 累计收益」，format 填 "fund"',
     '',
     '输出结构：',
     '{',
-    '  "accountLabel": "截图顶部的账户名称，例如 普通账户 / 期权交易",',
-    '  "accountKind": "stock 或 option",',
+    '  "format": "broker 或 fund",',
+    '  "accountLabel": "截图顶部的账户名或平台名",',
+    '  "accountKind": "stock 或 option 或 fund",',
     '  "summary": {',
     '    "totalAssets": 数字或 null, "marketValue": 数字或 null,',
-    '    "positionPnl": 数字或 null, "dayPnl": 数字或 null, "availableCash": 数字或 null',
+    '    "positionPnl": 数字或 null, "dayPnl": 数字或 null,',
+    '    "availableCash": 数字或 null, "changeAmount": 数字或 null',
     '  },',
     '  "positions": [',
     '    {',
-    '      "name": "标的名称", "type": "stock 或 etf 或 option",',
-    '      "quantity": 数字, "available": 数字或 null,',
-    '      "costPrice": 数字, "currentPrice": 数字,',
+    '      "name": "标的名称", "type": "stock 或 etf 或 fund 或 option 或 cash",',
+    '      "quantity": 数字或 null, "available": 数字或 null,',
+    '      "costPrice": 数字或 null, "currentPrice": 数字或 null,',
+    '      "amount": 数字或 null, "holdPnl": 数字或 null,',
+    '      "dayPnl": 数字或 null, "cumPnl": 数字或 null, "share": 数字或 null,',
     '      "marketValue": 数字或 null, "pnl": 数字或 null, "pnlPct": 数字或 null,',
     '      "option": { "direction": "long 或 short", "cp": "call 或 put",',
     '                  "underlying": "标的", "strike": 数字,',
@@ -1102,17 +1144,29 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     '  "notes": ["不确定的地方"]',
     '}',
     '',
-    '抄录规则：',
+    '【通用规则】',
     '1. 数字只保留数值，去掉逗号、货币符号、百分号和加号；亏损写成负数。',
-    '2. 正负只看数字前的 + 或 −，不要根据颜色判断。国内券商红色代表上涨、绿色代表下跌，颜色不能当符号用。',
-    '3. 股票和 ETF：costPrice 是「成本」，currentPrice 是「现价」，都是每份价格，保留截图里的全部小数位；quantity 是持仓数量，不是可用数量；available 是可用数量。',
-    '4. 期权：costPrice / currentPrice 是每份权利金（元），不是合约总金额，保留 4 位小数；quantity 是持仓张数；type 必须是 "option"。',
-    '5. 期权方向：「权利」是买方，填 long；「义务」或「备兑」是卖方，填 short。',
-    '6. 期权「购」是 call，「沽」是 put。行权价按截图原样抄数字，例如「12月1300」抄成 strike: 1300。',
-    '7. 合约到期日取合约下方那串日期并转成 YYYY-MM-DD，例如 20261223 转成 2026-12-23；合约名称原文放进 contract。',
-    '8. 持仓数量为 0 的行也要返回，quantity 填 0。',
-    '9. 先确认「成本/现价」这一列哪个是成本、哪个是现价（通常左边是成本）；如果分不清，两个都填 null 并在 notes 说明，不要猜。',
-    '10. 不要返回截图里不存在的标的，也不要把汇总区的数字当成某一条持仓。'
+    '2. 正负只看数字前的 + 或 −，不要根据颜色判断。国内平台红色代表上涨、绿色代表下跌，颜色不能当符号用。',
+    '3. 不要返回截图里不存在的标的，也不要把汇总区的数字当成某一条持仓。',
+    '4. 看不清或截图中没有的数字填 null，绝对不要估算。',
+    '',
+    '【券商格式 broker】',
+    '5. 股票和 ETF：costPrice 是「成本」，currentPrice 是「现价」，都是每份价格，保留截图全部小数位；quantity 是持仓数量，不是可用数量；available 是可用数量。amount / holdPnl 填 null。',
+    '6. 期权：costPrice / currentPrice 是每份权利金（元），不是合约总金额，保留 4 位小数；quantity 是持仓张数；type 必须是 "option"。',
+    '7. 期权方向：「权利」是买方，填 long；「义务」或「备兑」是卖方，填 short。「购」是 call，「沽」是 put。',
+    '8. 行权价按截图原样抄数字，例如「12月1300」抄成 strike: 1300；到期日取合约下方那串日期并转成 YYYY-MM-DD，例如 20261223 → 2026-12-23；合约名称原文放进 contract。',
+    '9. 持仓数量为 0 的行也要返回，quantity 填 0。',
+    '10. 先确认「成本/现价」这一列哪个是成本、哪个是现价（通常左边是成本）；分不清就两个都填 null 并在 notes 说明。',
+    '',
+    '【基金格式 fund】',
+    '11. amount 抄「名称/金额」那一列，就是这笔持仓的市值（元）；holdPnl 抄「持有收益」；dayPnl 抄「日收益」；cumPnl 抄「累计收益」；share 抄「占比」并去掉百分号。',
+    '12. quantity 填 1，costPrice / currentPrice 填 null，type 填 "fund"。',
+    '13. 余额宝、活期宝、现金宝这类标了「灵活取用」「随存随取」的，type 填 "cash"，amount 照抄金额。',
+    '14. 累计收益不等于持仓盈亏，它是包含已卖出部分的历史累计，不要拿它当 pnl；pnl 要抄「持有收益」。',
+    '15. 金额式持仓的 marketValue 就等于 amount，pnl 等于 holdPnl，pnlPct 抄括号里的百分数。',
+    '16. summary.dayPnl 优先抄首页「资产动账 · 变化金额」（例如 -24.11），同时原样放进 changeAmount；拿不到变化金额时才用当日收益合计，并在 notes 说明。',
+    '17. 有的行带「今日收益更新」标签，照常抄录，不要跳过；没带标签的日收益可能是 T-1 的，照抄即可。',
+    '18. summary.totalAssets 抄顶部的「总金额」，availableCash 只在截图里明确有「可用/可取」时才填，否则填 null。'
   ].join('\n');
 
   function visionModelName() {
@@ -1235,25 +1289,37 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       at: nowISO()
     };
     var s = raw.summary && typeof raw.summary === 'object' ? raw.summary : {};
-    ['totalAssets', 'marketValue', 'positionPnl', 'dayPnl', 'availableCash'].forEach(function (k) {
+    ['totalAssets', 'marketValue', 'positionPnl', 'dayPnl', 'availableCash', 'changeAmount'].forEach(function (k) {
       out.summary[k] = numOrNull(s[k]);
     });
     (Array.isArray(raw.positions) ? raw.positions : []).forEach(function (r) {
       if (!r || typeof r !== 'object') return;
       var name = String(r.name || '').trim();
       if (!name) return;
-      var type = ['stock', 'etf', 'option', 'fund'].indexOf(r.type) >= 0 ? r.type : (r.option ? 'option' : 'stock');
+      var type = ['stock', 'etf', 'option', 'fund', 'cash'].indexOf(r.type) >= 0 ? r.type : (r.option ? 'option' : 'stock');
+      var amount = numOrNull(r.amount);
+      var holdPnl = numOrNull(r.holdPnl);
+      var isAmount = amount !== null && type !== 'option';
       var row = {
         name: name,
         type: type,
-        quantity: numOr(r.quantity, 0),
-        costPrice: Math.round(numOr(r.costPrice, 0) * SCALE),
-        currentPrice: Math.round(numOr(r.currentPrice, 0) * SCALE),
-        reportedMv: numOrNull(r.marketValue),
-        reportedPnl: numOrNull(r.pnl),
+        mode: isAmount ? 'amount' : 'shares',
+        quantity: isAmount ? 1 : numOr(r.quantity, 0),
+        costPrice: isAmount
+          ? Math.round((amount - (holdPnl || 0)) * SCALE)
+          : Math.round(numOr(r.costPrice, 0) * SCALE),
+        currentPrice: isAmount
+          ? Math.round(amount * SCALE)
+          : Math.round(numOr(r.currentPrice, 0) * SCALE),
+        reportedMv: isAmount ? amount : numOrNull(r.marketValue),
+        reportedPnl: isAmount ? holdPnl : numOrNull(r.pnl),
+        dayPnl: numOrNull(r.dayPnl),
+        share: numOrNull(r.share),
         option: type === 'option' ? normOption(Object.assign({ contract: name }, r.option || {}), name) : null,
         selected: true
       };
+      // 余额宝这类现金：没有成本概念，成本等于金额
+      if (isAmount && type === 'cash') row.costPrice = row.currentPrice;
       out.rows.push(row);
     });
     return out;
@@ -1278,6 +1344,14 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
   function rowFlags(row) {
     var flags = [];
     if (!row.name) flags.push('缺名称');
+    if (row.mode === 'amount') {
+      if (!row.currentPrice) flags.push('缺金额');
+      if (row.reportedPnl != null &&
+        Math.abs((row.currentPrice - row.costPrice) / SCALE - row.reportedPnl) > 1) {
+        flags.push('持有收益对不上');
+      }
+      return flags;
+    }
     if (!row.quantity) flags.push('数量为 0');
     if (!row.costPrice || !row.currentPrice) flags.push('缺成本或现价');
     var mult = row.type === 'option' ? ((row.option && row.option.multiplier) || 10000) : 1;
@@ -1297,6 +1371,20 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       }
     }
     return flags;
+  }
+
+  function rowMvCents(r) {
+    if (r.mode === 'amount') return Math.round(r.currentPrice / SCALE * 100);
+    var mult = r.type === 'option' ? ((r.option && r.option.multiplier) || 10000) : 1;
+    var sign = (r.type === 'option' && r.option && r.option.direction === 'short') ? -1 : 1;
+    return Math.round(sign * r.quantity * r.currentPrice * mult / SCALE * 100);
+  }
+
+  function rowCostCents(r) {
+    if (r.mode === 'amount') return Math.round(r.costPrice / SCALE * 100);
+    var mult = r.type === 'option' ? ((r.option && r.option.multiplier) || 10000) : 1;
+    var sign = (r.type === 'option' && r.option && r.option.direction === 'short') ? -1 : 1;
+    return Math.round(sign * r.quantity * r.costPrice * mult / SCALE * 100);
   }
 
   function renderImport() {
@@ -1341,11 +1429,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     // 对账
     var rows = draft.rows.filter(function (r) { return r.selected; });
     var sumMv = 0;
-    rows.forEach(function (r) {
-      var mult = r.type === 'option' ? ((r.option && r.option.multiplier) || 10000) : 1;
-      var sign = (r.type === 'option' && r.option && r.option.direction === 'short') ? -1 : 1;
-      sumMv += sign * r.quantity * r.currentPrice * mult / SCALE;
-    });
+    rows.forEach(function (r) { sumMv += rowMvCents(r) / 100; });
     var recon = [];
     if (draft.summary.marketValue != null) {
       var d1 = sumMv - draft.summary.marketValue;
@@ -1385,12 +1469,29 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     draft.rows.forEach(function (row, idx) {
       var flags = rowFlags(row);
       var ex = findExistingRow(row);
+      var isAmount = row.mode === 'amount';
       var d = document.createElement('div');
-      d.className = 'improw' + (flags.length || !row.quantity ? ' low' : '') + (row.selected ? '' : ' off');
+      d.className = 'improw' + (flags.length ? ' low' : '') + (row.selected ? '' : ' off');
 
       var badge = '<span class="badge new">新增</span>';
-      if (!row.quantity) badge = '<span class="badge zero">数量 0</span>';
+      if (isAmount && !row.currentPrice) badge = '<span class="badge zero">无金额</span>';
+      else if (!isAmount && !row.quantity) badge = '<span class="badge zero">数量 0</span>';
       else if (ex) badge = '<span class="badge upd">更新</span>';
+
+      var inputs = isAmount
+        ? ('<div class="g two">' +
+          '<label>金额<input type="number" step="any" inputmode="decimal" data-f="amount" value="' + (row.currentPrice / SCALE).toFixed(2) + '"></label>' +
+          '<label>成本金额<input type="number" step="any" inputmode="decimal" data-f="costamt" value="' + (row.costPrice / SCALE).toFixed(2) + '"></label>' +
+          '</div>')
+        : ('<div class="g">' +
+          '<label>数量<input type="number" step="any" inputmode="decimal" data-f="qty" value="' + fmtQty(row.quantity) + '"></label>' +
+          '<label>成本<input type="number" step="any" inputmode="decimal" data-f="cost" value="' + fmtPrice(row.costPrice) + '"></label>' +
+          '<label>现价<input type="number" step="any" inputmode="decimal" data-f="price" value="' + fmtPrice(row.currentPrice) + '"></label>' +
+          '</div>');
+
+      var noteTxt = TYPES[row.type].label;
+      if (isAmount && row.dayPnl != null) noteTxt += ' · 日收益 ' + fmtSigned(Math.round(row.dayPnl * 100));
+      if (flags.length) noteTxt += ' · ' + flags.join('；');
 
       d.innerHTML =
         '<div class="t">' +
@@ -1398,49 +1499,42 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         badge +
         '<button class="x" data-f="rm" aria-label="移除">×</button>' +
         '</div>' +
-        '<div class="note' + (flags.length ? ' w' : '') + '">' + TYPES[row.type].label +
-        (flags.length ? ' · ' + esc(flags.join('；')) : '') + '</div>' +
-        '<div class="g">' +
-        '<label>数量<input type="number" step="any" inputmode="decimal" data-f="qty" value="' + fmtQty(row.quantity) + '"></label>' +
-        '<label>成本<input type="number" step="any" inputmode="decimal" data-f="cost" value="' + fmtPrice(row.costPrice) + '"></label>' +
-        '<label>现价<input type="number" step="any" inputmode="decimal" data-f="price" value="' + fmtPrice(row.currentPrice) + '"></label>' +
-        '</div>' +
+        '<div class="note' + (flags.length ? ' w' : '') + '">' + esc(noteTxt) + '</div>' +
+        inputs +
         '<div class="calc" data-f="calc"></div>';
 
       card.appendChild(d);
 
       var calcEl = d.querySelector('[data-f="calc"]');
-      var mult = row.type === 'option' ? ((row.option && row.option.multiplier) || 10000) : 1;
-      var sign = (row.type === 'option' && row.option && row.option.direction === 'short') ? -1 : 1;
-      var mv = Math.round(sign * row.quantity * row.currentPrice * mult / SCALE * 100);
-      var cost = Math.round(sign * row.quantity * row.costPrice * mult / SCALE * 100);
-      var pnl = mv - cost;
-      calcEl.innerHTML = '市值 ' + fmtMoney(mv) + ' · 盈亏 <span class="' + toneOf(pnl) + '">' + fmtSigned(pnl) +
-        '（' + pctText(pnl, cost) + '）</span>' +
-        (row.type === 'option' ? ' · ' + esc(optionLine(row.option)) : '');
+      var paint = function () {
+        var mv = rowMvCents(row);
+        var cost = rowCostCents(row);
+        var pnl = mv - cost;
+        calcEl.innerHTML = '市值 ' + fmtMoney(mv) + ' · 盈亏 <span class="' + toneOf(pnl) + '">' + fmtSigned(pnl) +
+          '（' + pctText(pnl, cost) + '）</span>' +
+          (row.type === 'option' ? ' · ' + esc(optionLine(row.option)) : '');
+      };
+      paint();
 
-      var nameInput = d.querySelector('[data-f="name"]');
-      var qtyInput = d.querySelector('[data-f="qty"]');
-      var costInput = d.querySelector('[data-f="cost"]');
-      var priceInput = d.querySelector('[data-f="price"]');
-
-      nameInput.addEventListener('change', function () {
-        draft.rows[idx].name = nameInput.value.trim();
+      d.querySelector('[data-f="name"]').addEventListener('change', function (e) {
+        draft.rows[idx].name = e.target.value.trim();
         renderDraft();
       });
-      qtyInput.addEventListener('input', function () {
-        draft.rows[idx].quantity = numOr(qtyInput.value, 0);
-        var m2 = Math.round(sign * draft.rows[idx].quantity * draft.rows[idx].currentPrice * mult / SCALE * 100);
-        var c2 = Math.round(sign * draft.rows[idx].quantity * draft.rows[idx].costPrice * mult / SCALE * 100);
-        calcEl.innerHTML = '市值 ' + fmtMoney(m2) + ' · 盈亏 <span class="' + toneOf(m2 - c2) + '">' + fmtSigned(m2 - c2) +
-          '（' + pctText(m2 - c2, c2) + '）</span>';
-      });
-      costInput.addEventListener('input', function () {
-        draft.rows[idx].costPrice = Math.round(numOr(costInput.value, 0) * SCALE);
-      });
-      priceInput.addEventListener('input', function () {
-        draft.rows[idx].currentPrice = Math.round(numOr(priceInput.value, 0) * SCALE);
-      });
+
+      var bind = function (f, fn) {
+        var el = d.querySelector('[data-f="' + f + '"]');
+        if (!el) return;
+        el.addEventListener('input', function (e) {
+          fn(numOr(e.target.value, 0));
+          paint();
+        });
+      };
+      bind('qty', function (v) { draft.rows[idx].quantity = v; });
+      bind('cost', function (v) { draft.rows[idx].costPrice = Math.round(v * SCALE); });
+      bind('price', function (v) { draft.rows[idx].currentPrice = Math.round(v * SCALE); });
+      bind('amount', function (v) { draft.rows[idx].currentPrice = Math.round(v * SCALE); });
+      bind('costamt', function (v) { draft.rows[idx].costPrice = Math.round(v * SCALE); });
+
       d.querySelector('[data-f="rm"]').addEventListener('click', function () {
         draft.rows.splice(idx, 1);
         renderDraft();
@@ -1486,15 +1580,18 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
     var ok = commit(function (d) {
       if (mode === 'replace') {
-        d.positions = d.positions.filter(function (p) { return p.accountId !== acc.id || p.type === 'cash'; });
+        d.positions = d.positions.filter(function (p) {
+          return p.accountId !== acc.id || (p.type === 'cash' && p.mode !== 'amount');
+        });
       }
       rows.forEach(function (r) {
         var key = rowKey(r);
         var ex = d.positions.find(function (p) {
-          return p.accountId === acc.id && p.type !== 'cash' && rowKey(p) === key;
+          return p.accountId === acc.id && rowKey(p) === key;
         });
         if (ex) {
           if (mode === 'append') { stat.skipped += 1; return; }
+          ex.mode = r.mode;
           ex.quantity = r.quantity;
           ex.costPrice = r.costPrice;
           ex.currentPrice = r.currentPrice;
@@ -1504,33 +1601,36 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
           stat.updated += 1;
           return;
         }
-        d.positions.push({
+        var pos = {
           id: uid(),
           accountId: acc.id,
           type: r.type,
+          mode: r.mode,
           name: r.name,
           symbol: '',
           quantity: r.quantity,
           costPrice: r.costPrice,
           currentPrice: r.currentPrice,
           available: null,
-          option: r.option || undefined,
           note: '',
           updatedAt: now,
           source: 'image'
-        });
-        if (r.type === 'option') d.positions[d.positions.length - 1].option = r.option;
+        };
+        if (r.type === 'option') pos.option = r.option;
+        d.positions.push(pos);
         stat.added += 1;
       });
 
       if (draft.summary.availableCash != null) {
-        var cash = d.positions.find(function (p) { return p.accountId === acc.id && p.type === 'cash'; });
+        var cash = d.positions.find(function (p) {
+          return p.accountId === acc.id && p.type === 'cash' && p.mode !== 'amount' && p.name === '可用资金';
+        });
         if (cash) {
           cash.quantity = draft.summary.availableCash;
           cash.updatedAt = now;
         } else {
           d.positions.push({
-            id: uid(), accountId: acc.id, type: 'cash', name: '可用资金', symbol: '',
+            id: uid(), accountId: acc.id, type: 'cash', mode: 'shares', name: '可用资金', symbol: '',
             quantity: draft.summary.availableCash, costPrice: SCALE, currentPrice: SCALE,
             available: null, note: '', updatedAt: now, source: 'image'
           });
@@ -1539,8 +1639,9 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
       var da = d.accounts.find(function (a) { return a.id === acc.id; });
       if (da) {
-        if (draft.summary.dayPnl != null) {
-          da.dayPnl = draft.summary.dayPnl;
+        var dayVal = draft.summary.dayPnl != null ? draft.summary.dayPnl : draft.summary.changeAmount;
+        if (dayVal != null) {
+          da.dayPnl = dayVal;
           da.dayPnlAsOf = bjToday();
         }
         da.lastImportAt = now;
@@ -1918,9 +2019,33 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     $('btnExportCsv').addEventListener('click', exportCSV);
 
     // 测试面板
-    if (/[?&]mock=1/.test(location.search)) {
+    if (/[?&]mock=/.test(location.search)) {
+      var isFundMock = /mock=fund/.test(location.search);
       $('mockPanel').hidden = false;
-      $('mockText').value = JSON.stringify({
+      $('mockPanel').querySelector('.r').textContent = isFundMock ? '?mock=fund' : '?mock=1';
+      $('mockText').value = JSON.stringify(isFundMock ? {
+        format: 'fund',
+        accountLabel: '基金账户',
+        accountKind: 'fund',
+        summary: { totalAssets: 492275.30, marketValue: 492275.30, positionPnl: null, dayPnl: -24.11, availableCash: null, changeAmount: -24.11 },
+        positions: [
+          { name: '上银慧享利30天滚动持有中短债债券A', type: 'fund', amount: 337549.21, holdPnl: 7549.21, dayPnl: -29.80, cumPnl: 7549.21, share: 68.57 },
+          { name: '余额宝', type: 'cash', amount: 82540.22, holdPnl: null, dayPnl: 2.07, cumPnl: 24905.89, share: 16.77 },
+          { name: '易方达高端制造混合A', type: 'fund', amount: 38250.92, holdPnl: 17521.17, dayPnl: -710.29, cumPnl: 22429.41, share: 7.77 },
+          { name: '国泰CES半导体芯片行业ETF联接C', type: 'fund', amount: 9145.56, holdPnl: 2269.07, dayPnl: -606.97, cumPnl: 14941.44, share: 1.86 },
+          { name: '工银瑞信新能源汽车主题混合A', type: 'fund', amount: 6240.40, holdPnl: -2287.14, dayPnl: -358.43, cumPnl: -1445.89, share: 1.27 },
+          { name: '招商创新增长混合A', type: 'fund', amount: 4257.02, holdPnl: -1062.98, dayPnl: -191.33, cumPnl: -1013.70, share: 0.86 },
+          { name: '全球精选100', type: 'fund', amount: 11902.27, holdPnl: 1946.70, dayPnl: -24.11, cumPnl: 1962.53, share: 2.42 },
+          { name: '创金合信鑫利混合C', type: 'fund', amount: 1039.60, holdPnl: 39.60, dayPnl: -1.32, cumPnl: 39.60, share: 0.21 },
+          { name: '天弘中证500ETF联接C', type: 'fund', amount: 371.33, holdPnl: 34.79, dayPnl: -13.30, cumPnl: 315.47, share: 0.08 },
+          { name: '建信理财佳', type: 'fund', amount: 361.52, holdPnl: 42.74, dayPnl: -0.17, cumPnl: 100.48, share: 0.07 },
+          { name: '中欧创新未来混合(LOF)', type: 'fund', amount: 270.92, holdPnl: -29.08, dayPnl: -22.74, cumPnl: -29.08, share: 0.05 },
+          { name: '汇添富创新未来混合(LOF)', type: 'fund', amount: 222.47, holdPnl: -77.53, dayPnl: -6.69, cumPnl: -77.53, share: 0.05 },
+          { name: '中欧阿尔法混合C', type: 'fund', amount: 123.86, holdPnl: -166.82, dayPnl: -6.74, cumPnl: -166.82, share: 0.02 }
+        ],
+        notes: ['基金格式测试数据']
+      } : {
+        format: 'broker',
         accountLabel: '测试账户',
         accountKind: 'stock',
         summary: { totalAssets: 854936.83, marketValue: 853445.6, positionPnl: -361635.59, dayPnl: 3858.8, availableCash: 1491.23 },

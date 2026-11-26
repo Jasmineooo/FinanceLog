@@ -951,8 +951,8 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         row.className = 'pos';
         if (p.type === 'cash' && p.mode !== 'amount') {
           row.innerHTML =
-            '<div class="l"><div class="nm">可用资金<span class="tag">现</span></div>' +
-            '<div class="meta">不计盈亏</div></div>' +
+            '<div class="l"><div class="nm">' + esc(p.name) + '<span class="tag">现</span></div>' +
+            '<div class="meta">现金 · 不计盈亏</div></div>' +
             '<div class="r"><div class="mv">' + fmtMoney(m) + '</div></div>';
         } else if (p.type === 'cash') {
           row.innerHTML =
@@ -971,12 +971,10 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
             '<div class="r"><div class="mv">' + fmtMoney(m) + '</div>' +
             '<div class="pl ' + toneOf(pnl) + '">' + fmtSigned(pnl) + ' · ' + pctText(pnl, costCents(p)) + '</div></div>';
         }
-        if (p.type !== 'cash' || p.mode === 'amount') {
-          row.addEventListener('click', function () {
-            editingId = editingId === p.id ? null : p.id;
-            renderPositions();
-          });
-        }
+        row.addEventListener('click', function () {
+          editingId = editingId === p.id ? null : p.id;
+          renderPositions();
+        });
         wrap.appendChild(row);
 
         if (editingId === p.id) {
@@ -1008,7 +1006,9 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       return '<option value="' + k + '"' + (k === p.type ? ' selected' : '') + '>' + TYPES[k].label + '</option>';
     }).join('');
     var opt = p.option || {};
-    var optFields = p.type === 'option' ? (
+    // 期权字段常驻，切换类型时才显示
+    var optFields =
+      '<div data-g="option"' + (p.type === 'option' ? '' : ' hidden') + '>' +
       '<div class="grid3">' +
       '<label class="field"><span>方向</span><select data-f="dir"><option value="long"' + (opt.direction === 'long' ? ' selected' : '') + '>权利(买)</option><option value="short"' + (opt.direction === 'short' ? ' selected' : '') + '>义务(卖)</option></select></label>' +
       '<label class="field"><span>购/沽</span><select data-f="cp"><option value="call"' + (opt.cp === 'call' ? ' selected' : '') + '>购</option><option value="put"' + (opt.cp === 'put' ? ' selected' : '') + '>沽</option></select></label>' +
@@ -1017,19 +1017,29 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       '<div class="grid2">' +
       '<label class="field"><span>到期日</span><input type="text" data-f="expiry" placeholder="2026-12-23" value="' + esc(opt.expiry || '') + '"></label>' +
       '<label class="field"><span>合约乘数</span><input type="number" step="any" data-f="mult" value="' + (opt.multiplier || 10000) + '"></label>' +
-      '</div>'
-    ) : '';
+      '</div></div>';
 
-    var priceFields = p.mode === 'amount'
-      ? ('<div class="grid2">' +
-        '<label class="field"><span>持仓金额</span><input type="number" step="any" inputmode="decimal" data-f="amount" value="' + (p.currentPrice / SCALE).toFixed(2) + '"></label>' +
-        '<label class="field"><span>成本金额</span><input type="number" step="any" inputmode="decimal" data-f="costamt" value="' + (p.costPrice / SCALE).toFixed(2) + '"></label>' +
-        '</div>')
-      : ('<div class="grid3">' +
-        '<label class="field"><span>数量</span><input type="number" step="any" inputmode="decimal" data-f="qty" value="' + fmtQty(p.quantity) + '"></label>' +
-        '<label class="field"><span>成本价</span><input type="number" step="any" inputmode="decimal" data-f="cost" value="' + fmtPrice(p.costPrice) + '"></label>' +
-        '<label class="field"><span>现价</span><input type="number" step="any" inputmode="decimal" data-f="price" value="' + fmtPrice(p.currentPrice) + '"></label>' +
-        '</div>');
+    // 现金只填金额；基金理财填持有金额与成本金额；股票/ETF/期权按数量与单价
+    var startGroup = p.type === 'cash' ? 'cash' : (p.type === 'fund' ? 'amount' : 'shares');
+    var amountVal = p.mode === 'amount' ? (p.currentPrice / SCALE) : (mvCents(p) / 100);
+    var costVal = p.mode === 'amount' ? (p.costPrice / SCALE) : (costCents(p) / 100);
+    var cashVal = p.mode === 'amount' ? (p.currentPrice / SCALE) : (Number(p.quantity) || 0);
+
+    var priceFields =
+      '<div data-g="shares"' + (startGroup === 'shares' ? '' : ' hidden') + '>' +
+      '<div class="grid3">' +
+      '<label class="field"><span>数量</span><input type="number" step="any" inputmode="decimal" data-f="qty" value="' + fmtQty(p.quantity) + '"></label>' +
+      '<label class="field"><span>成本价</span><input type="number" step="any" inputmode="decimal" data-f="cost" value="' + fmtPrice(p.costPrice) + '"></label>' +
+      '<label class="field"><span>现价</span><input type="number" step="any" inputmode="decimal" data-f="price" value="' + fmtPrice(p.currentPrice) + '"></label>' +
+      '</div></div>' +
+      '<div data-g="amount"' + (startGroup === 'amount' ? '' : ' hidden') + '>' +
+      '<div class="grid2">' +
+      '<label class="field"><span>持仓金额</span><input type="number" step="any" inputmode="decimal" data-f="amount" value="' + amountVal.toFixed(2) + '"></label>' +
+      '<label class="field"><span>成本金额</span><input type="number" step="any" inputmode="decimal" data-f="costamt" value="' + costVal.toFixed(2) + '"></label>' +
+      '</div></div>' +
+      '<div data-g="cash"' + (startGroup === 'cash' ? '' : ' hidden') + '>' +
+      '<label class="field"><span>金额（元）</span><input type="number" step="any" inputmode="decimal" data-f="cashamt" value="' + cashVal.toFixed(2) + '"></label>' +
+      '</div>';
 
     box.innerHTML =
       '<div class="grid2">' +
@@ -1041,6 +1051,15 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       priceFields + optFields +
       '<div class="eactions"><button class="mini del">删除</button><button class="mini save">保存</button></div>';
 
+    var typeSel = box.querySelector('[data-f="type"]');
+    typeSel.addEventListener('change', function () {
+      var t = typeSel.value;
+      var g = t === 'cash' ? 'cash' : (t === 'fund' ? 'amount' : 'shares');
+      box.querySelectorAll('[data-g]').forEach(function (el) {
+        el.hidden = el.getAttribute('data-g') === 'option' ? t !== 'option' : el.getAttribute('data-g') !== g;
+      });
+    });
+
     box.querySelector('.mini.save').addEventListener('click', function (e) {
       e.stopPropagation();
       var q = function (f) { return box.querySelector('[data-f="' + f + '"]'); };
@@ -1049,14 +1068,21 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       var name = q('name').value.trim();
       if (!name) return toast('名称不能空');
 
-      var isAmount = p.mode === 'amount';
-      var qty = 1;
+      var nextMode = 'shares';
+      var qty = 0;
       var np = 0;
       var ncost = 0;
-      if (isAmount) {
+      if (nextType === 'cash') {
+        qty = numOr(val('cashamt', 0), 0);
+        if (!qty) return toast('金额填一下');
+        np = SCALE;
+        ncost = SCALE;
+      } else if (nextType === 'fund') {
+        nextMode = 'amount';
+        qty = 1;
         np = Math.round(numOr(val('amount', 0), 0) * SCALE);
         ncost = Math.round(numOr(val('costamt', 0), 0) * SCALE);
-        if (!np) return toast('金额填一下');
+        if (!np) return toast('持仓金额填一下');
       } else {
         qty = numOr(val('qty', 0), NaN);
         if (!isFinite(qty)) return toast('数量填一下');
@@ -1071,7 +1097,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         t.type = nextType;
         t.name = name;
         t.symbol = q('symbol').value.trim();
-        t.mode = isAmount ? 'amount' : 'shares';
+        t.mode = nextMode;
         t.quantity = qty;
         t.costPrice = ncost;
         t.currentPrice = np;
@@ -1812,7 +1838,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     if (!ok) return;
     editingId = id;
     showView('positions');
-    toast('填好名称、数量、成本、现价后点保存');
+    toast('填好名称和金额后点保存');
   }
 
   function parsePriceText(text) {

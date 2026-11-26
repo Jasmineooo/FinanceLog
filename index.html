@@ -252,6 +252,11 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 .kvline span{color:var(--text2)}
 .kvline b{font-weight:600;font-variant-numeric:tabular-nums;word-break:break-all;text-align:right}
 
+/* ---------- 识别失败提示 ---------- */
+.impfail{margin-top:10px;background:#3a1d1d;border:1px solid #5c2b2b;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.65;color:#ffb4b4;word-break:break-word}
+.impfail b{display:block;color:#ff8b8b;margin-bottom:3px}
+.impfail pre{margin:7px 0 0;padding:7px 8px;background:#2a1616;border-radius:7px;font-size:11px;color:#c9a0a0;white-space:pre-wrap;word-break:break-all;max-height:130px;overflow:auto}
+
 /* ---------- 统计 ---------- */
 .chips{display:flex;gap:7px;margin:2px 0 10px}
 .chips button{flex:1;padding:7px 0;border-radius:9px;background:var(--card2);color:var(--text2);font-size:12.5px;font-weight:600}
@@ -374,6 +379,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         <div class="thumbs" id="impThumbs"></div>
         <p class="hint">截图只在本次识别时压缩后发给模型服务商，不保存到本地，也不会进备份。</p>
         <button class="primary" id="impRun" style="margin-top:10px" disabled>开始识别</button>
+        <div class="impfail" id="impFail" hidden></div>
       </div>
 
       <div id="impResult"></div>
@@ -1832,7 +1838,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
   var importImages = [];
   var draft = null;
 
-  var VISION_SYSTEM = '你是持仓截图抄录助手。你只做抄录，不做估算：看不清就把字段填 null，并在 notes 里说明。只输出一个 JSON 对象，不要 Markdown，不要解释。';
+  var VISION_SYSTEM = '你是持仓截图抄录助手。你只做抄录，不做估算：看不清就把字段填 null，并在 notes 里说明。只输出一个 JSON 对象，不要 Markdown，不要解释，不要缩进和换行，用最紧凑的写法把全部条目输出完，不要中途省略。';
 
   var VISION_USER = [
     '把这张持仓截图抄成 JSON。先判断格式：',
@@ -1906,14 +1912,32 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
   function looseJSON(text) {
     var t = String(text || '').trim().replace(/```(?:json|JSON)?/g, '').trim();
     var s = t.indexOf('{');
-    var e = t.lastIndexOf('}');
-    if (s < 0 || e <= s) throw new Error('模型没有按格式返回 JSON');
-    var body = t.slice(s, e + 1);
-    try { return JSON.parse(body); }
-    catch (err) {
-      body = body.replace(/,\s*([}\]])/g, '$1');
-      return JSON.parse(body);
+    if (s < 0) throw new Error('模型没有按格式返回 JSON');
+
+    // 结尾没有 } 说明被截断，整段拿来修补，不要先砍掉最后几条
+    var cutShort = !/\}$/.test(t);
+    var body = cutShort ? t.slice(s) : t.slice(s, t.lastIndexOf('}') + 1);
+
+    try { return JSON.parse(body); } catch (err) {}
+
+    var noTrail = body.replace(/,\s*([}\]])/g, '$1');
+    try { return JSON.parse(noTrail); } catch (err2) {}
+
+    // 输出被截断：退到最后一个完整对象，把数组和 notes 补齐
+    var base = noTrail;
+    var idxNotes = base.indexOf('"notes"');
+    if (idxNotes > 0) {
+      base = base.slice(0, idxNotes).replace(/,\s*$/, '');
+      try { return JSON.parse(base + '}'); } catch (err5) {}
     }
+    var cut = base.lastIndexOf('},');
+    if (cut > 0) {
+      var fixed = base.slice(0, cut + 1) + '],"notes":["输出被截断，只保留了前面的条目"]}';
+      try { return JSON.parse(fixed); } catch (err3) {}
+      fixed = base.slice(0, cut + 1) + ']}';
+      try { return JSON.parse(fixed); } catch (err4) {}
+    }
+    throw new Error('JSON 解析失败');
   }
 
   function callVision(dataUrl) {
@@ -1934,7 +1958,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       body: JSON.stringify({
         model: model,
         temperature: 0,
-        max_tokens: 3000,
+        max_tokens: 8192,
         stream: false,
         messages: [
           { role: 'system', content: VISION_SYSTEM },
@@ -1958,13 +1982,27 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         });
       }
       return res.json().then(function (data) {
-        var msg = data && data.choices && data.choices[0] && data.choices[0].message;
-        var content = msg && msg.content;
+        var choice = (data && data.choices && data.choices[0]) || {};
+        var msg = choice.message || {};
+        var content = msg.content;
         if (Array.isArray(content)) {
           content = content.map(function (x) { return typeof x === 'string' ? x : (x && x.text) || ''; }).join('');
         }
-        if (!content) throw new Error('模型没有返回内容，可能这个模型不支持读图。');
-        return looseJSON(content);
+        if (!content) {
+          if (msg.reasoning_content) throw new Error('这个模型只返回了思考过程，没给正文，换一个纯视觉模型（如 qwen-vl-max、gpt-4o-mini）。');
+          throw new Error('模型没有返回内容，可能这个模型不支持读图。');
+        }
+        try {
+          var out = looseJSON(content);
+          if (choice.finish_reason === 'length') out.__truncated = true;
+          return out;
+        } catch (e) {
+          var err = new Error('模型返回的不是完整 JSON（' +
+            (choice.finish_reason === 'length' ? '输出被长度上限截断' : '格式不对') + '）：' + e.message);
+          err.raw = String(content);
+          err.truncated = choice.finish_reason === 'length';
+          throw err;
+        }
       });
     }).catch(function (err) {
       clearTimeout(timer);
@@ -2009,6 +2047,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       notes: (Array.isArray(raw.notes) ? raw.notes : []).map(function (x) { return String(x); }).slice(0, 6),
       at: nowISO()
     };
+    if (raw.__truncated) out.notes.push('模型输出被截断，最后几条可能没抄到，建议再识别一次或手动补上');
     var s = raw.summary && typeof raw.summary === 'object' ? raw.summary : {};
     ['totalAssets', 'marketValue', 'positionPnl', 'dayPnl', 'availableCash', 'changeAmount'].forEach(function (k) {
       out.summary[k] = numOrNull(s[k]);
@@ -2702,13 +2741,14 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       var btn = $('impRun');
       btn.disabled = true;
       btn.textContent = '识别中…';
+      if ($('impFail')) { $('impFail').hidden = true; $('impFail').innerHTML = ''; }
 
       var all = [];
       var chain = Promise.resolve();
       importImages.forEach(function (img, i) {
         chain = chain.then(function () {
           btn.textContent = '识别第 ' + (i + 1) + '/' + importImages.length + ' 张…';
-          return resizeImage(img.file, 1600).then(callVision).then(function (raw) {
+          return resizeImage(img.file, 2000).then(callVision).then(function (raw) {
             all.push(raw);
           });
         });
@@ -2728,7 +2768,15 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       }).catch(function (err) {
         btn.textContent = '开始识别';
         btn.disabled = false;
-        toast(err && err.message ? err.message : '识别失败');
+        var msg = err && err.message ? err.message : '识别失败';
+        var box = $('impFail');
+        if (box) {
+          box.hidden = false;
+          box.innerHTML = '<b>识别没有完成</b>' + esc(msg) +
+            (err && err.raw ? '<pre>' + esc(String(err.raw).slice(0, 400)) + '</pre>' : '') +
+            '<div style="margin-top:7px;color:#d9a3a3">模型名在「设置」里填，密钥沿用 LifeLog 的 AI 设置。</div>';
+        }
+        toast(msg);
       });
     });
 

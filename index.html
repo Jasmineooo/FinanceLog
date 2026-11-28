@@ -276,6 +276,16 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 .mrow .mm{flex:1;color:var(--text)}
 .mrow .mv{font-variant-numeric:tabular-nums;font-weight:600}
 .mrow .mp{font-variant-numeric:tabular-nums;width:62px;text-align:right;font-size:12.5px}
+.wrapchips{flex-wrap:wrap}
+.wrapchips button{flex:0 0 auto;padding:7px 12px}
+.srow{display:flex;gap:8px;align-items:baseline;padding:7px 0;border-top:1px solid var(--line);font-size:12.5px}
+.srow:first-child{border-top:0}
+.srow .sn{flex:1;color:var(--text2)}
+.srow .sp{font-variant-numeric:tabular-nums;width:58px;text-align:right;color:var(--text2)}
+.srow .sv{font-variant-numeric:tabular-nums;width:86px;text-align:right;font-weight:600}
+.tips{margin:10px 0 0;padding-left:17px;color:var(--text2);font-size:12.5px;line-height:1.75}
+.tips li{margin-bottom:4px}
+.tips li b{color:var(--text)}
 
 /* ---------- 底部导航 ---------- */
 .tabbar{
@@ -439,6 +449,21 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
           <div class="chead"><span>风险结构变化</span><span class="r" id="stRiskInfo"></span></div>
           <div class="chartbox" id="stRiskChart"></div>
           <div class="legend" id="stRiskLegend"></div>
+        </div>
+
+        <div class="card">
+          <div class="chead"><span>期权到期盈亏</span><span class="r" id="opMeta"></span></div>
+          <div class="chips wrapchips" id="opGroups"></div>
+          <div class="chips" id="opExpiries"></div>
+          <div class="chips" id="opModes">
+            <button data-m="opt" class="on">仅期权</button>
+            <button data-m="both">期权 + 现货</button>
+          </div>
+          <div class="chartbox" id="opChart"></div>
+          <div class="hint" id="opStrikes"></div>
+          <div class="mstats" id="opMetrics"></div>
+          <div id="opScen"></div>
+          <ul class="tips" id="opTips"></ul>
         </div>
 
         <div class="card">
@@ -1406,6 +1431,328 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
     box.innerHTML = html + '<p class="hint">右列是当月收益（已扣掉当月投入）；没有上月数据时显示资产变化。</p>';
   }
 
+  /* ================= 期权到期盈亏 ================= */
+
+  var optPick = { key: '', expiry: '', mode: 'opt' };
+
+  function optKeyOf(p) {
+    var o = p.option || {};
+    var k = String(o.underlying || '').trim() || String(p.symbol || '').trim();
+    if (!k) {
+      k = (String(p.name || '') + ' ' + String(o.contract || ''))
+        .replace(/认购|认沽|购|沽/g, ' ')
+        .replace(/[0-9０-９].*$/, '')
+        .trim();
+    }
+    return k.replace(/^[沪深]/, '').replace(/\s+/g, '') || '未分类';
+  }
+
+  function optGroups() {
+    var map = {};
+    state.positions.forEach(function (p) {
+      if (p.type !== 'option') return;
+      var o = p.option || {};
+      if (!o.expiry || !o.strike) return;
+      var k = optKeyOf(p);
+      if (!map[k]) map[k] = { key: k, items: [], exp: [] };
+      map[k].items.push(p);
+      if (map[k].exp.indexOf(o.expiry) < 0) map[k].exp.push(o.expiry);
+    });
+    return Object.keys(map).sort().map(function (k) {
+      map[k].exp.sort();
+      return map[k];
+    });
+  }
+
+  // 标的同名或包含关系就认为是同一标的的 ETF
+  function spotFor(key) {
+    var k = String(key || '');
+    if (!k) return null;
+    var hit = null;
+    state.positions.forEach(function (p) {
+      if (hit || (p.type !== 'etf' && p.type !== 'stock') || p.mode === 'amount') return;
+      var n = String(p.name || '') + String(p.symbol || '');
+      if (n.indexOf(k) >= 0) hit = p;
+    });
+    return hit;
+  }
+
+  function optPayoffAt(p, S) {
+    var o = p.option || {};
+    var K = Number(o.strike) || 0;
+    var qty = Math.abs(Number(p.quantity) || 0);
+    var cost = (Number(p.costPrice) || 0) / 10000;
+    var mult = Number(o.multiplier) || 10000;
+    var intrinsic = o.cp === 'put' ? Math.max(K - S, 0) : Math.max(S - K, 0);
+    var sign = o.direction === 'short' ? -1 : 1;
+    return sign * (intrinsic - cost) * qty * mult;
+  }
+
+  function optDaysLeft(d) {
+    var a = Date.parse(d + 'T00:00:00Z');
+    var b = Date.parse(bjToday() + 'T00:00:00Z');
+    return Math.round((a - b) / 86400000);
+  }
+
+  function fmtPx(v) {
+    return Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(3);
+  }
+
+  function ySigned(v) { return fmtSigned(Math.round(v * 100)); }
+  function yMoney(v) { return fmtMoney(Math.round(v * 100)); }
+
+  function renderOptionPayoff() {
+    var box = $('opChart');
+    var groups = optGroups();
+
+    if (!groups.length) {
+      $('opGroups').innerHTML = '';
+      $('opExpiries').innerHTML = '';
+      $('opModes').innerHTML = '';
+      $('opChart').innerHTML = '<div class="empty">还没有期权持仓</div>';
+      $('opStrikes').textContent = '';
+      $('opMeta').textContent = '';
+      $('opMetrics').innerHTML = '';
+      $('opScen').innerHTML = '';
+      $('opTips').innerHTML = '';
+      return;
+    }
+
+    var has = function (k) { return groups.some(function (g) { return g.key === k; }); };
+    if (!optPick.key || !has(optPick.key)) optPick.key = groups[0].key;
+    var group = groups.filter(function (g) { return g.key === optPick.key; })[0];
+    if (group.exp.indexOf(optPick.expiry) < 0) optPick.expiry = group.exp[0];
+
+    $('opGroups').innerHTML = groups.map(function (g) {
+      return '<button data-k="' + esc(g.key) + '"' + (g.key === group.key ? ' class="on"' : '') + '>' +
+        esc(g.key) + '</button>';
+    }).join('');
+
+    $('opExpiries').innerHTML = group.exp.map(function (d) {
+      var n = group.items.filter(function (p) {
+        return p.option.expiry === d && Math.abs(Number(p.quantity) || 0) > 0;
+      }).length;
+      return '<button data-e="' + d + '"' + (d === optPick.expiry ? ' class="on"' : '') + '>' +
+        d.slice(0, 7) + ' · ' + n + ' 张</button>';
+    }).join('');
+
+    $('opModes').querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-m') === optPick.mode);
+    });
+
+    var expiry = optPick.expiry;
+    var opts = group.items.filter(function (p) {
+      return p.option.expiry <= expiry && Math.abs(Number(p.quantity) || 0) > 0;
+    });
+    var earlier = opts.length - group.items.filter(function (p) {
+      return p.option.expiry === expiry && Math.abs(Number(p.quantity) || 0) > 0;
+    }).length;
+    var spot = spotFor(group.key);
+    var spots = (optPick.mode === 'both' && spot) ? [spot] : [];
+
+    var strikes = [];
+    opts.forEach(function (p) {
+      if (strikes.indexOf(p.option.strike) < 0) strikes.push(p.option.strike);
+    });
+    strikes.sort(function (a, b) { return a - b; });
+
+    if (!strikes.length) {
+      box.innerHTML = '<div class="empty">这批持仓数量都是 0，没有到期盈亏</div>';
+      $('opMeta').textContent = '';
+      $('opStrikes').textContent = '';
+      $('opMetrics').innerHTML = '';
+      $('opScen').innerHTML = '';
+      $('opTips').innerHTML = '';
+      return;
+    }
+
+    var spotYuan = spot ? (Number(spot.currentPrice) || 0) / 10000 : 0;
+    var minK = strikes[0];
+    var maxK = strikes[strikes.length - 1];
+
+    var f = function (S) {
+      var v = 0;
+      opts.forEach(function (p) { v += optPayoffAt(p, S); });
+      spots.forEach(function (p) {
+        v += (S * 10000 - (Number(p.costPrice) || 0)) / 10000 * (Number(p.quantity) || 0);
+      });
+      return v;
+    };
+
+    // 收益在每两个行权价之间是直线，极值和交点一定落在顶点上
+    var scanHi = Math.max(maxK * 2.4, (spotYuan || maxK) * 2.2);
+    var verts = [0].concat(strikes, [scanHi])
+      .sort(function (a, b) { return a - b; })
+      .map(function (x) { return { x: x, v: f(x) }; });
+
+    var vals = verts.map(function (q) { return q.v; });
+    var maxV = Math.max.apply(null, vals);
+    var minV = Math.min.apply(null, vals);
+
+    // 价格不会跌破 0，左端被认沽封顶；只有右端斜率才可能是“无限”
+    var lA = verts[verts.length - 2];
+    var lB = verts[verts.length - 1];
+    var sR = (lB.v - lA.v) / (lB.x - lA.x);
+    var infProfit = sR > 1e-6;
+    var infLoss = sR < -1e-6;
+
+    var bes = [];
+    for (var i = 0; i < verts.length - 1; i++) {
+      var p1 = verts[i], p2 = verts[i + 1];
+      if (p1.v === 0 && bes.indexOf(p1.x) < 0) { bes.push(p1.x); continue; }
+      if ((p1.v < 0 && p2.v > 0) || (p1.v > 0 && p2.v < 0)) {
+        bes.push(p1.x + (0 - p1.v) * (p2.x - p1.x) / (p2.v - p1.v));
+      }
+    }
+    bes = bes.filter(function (v) { return v > 0; }).slice(0, 3);
+
+    // 画图区间：把盈亏平衡点也框进来
+    var lo = Math.max(0, minK * 0.75);
+    var hi = Math.max(maxK * 1.3, spotYuan * 1.35);
+    if (bes.length) hi = Math.max(hi, Math.max.apply(null, bes) * 1.06);
+    if (infProfit) hi = Math.min(hi, maxK + (maxK - minK) * 0.35);
+
+    var pts = [lo].concat(strikes, [hi])
+      .filter(function (x, idx, arr) { return x >= lo && x <= hi && arr.indexOf(x) === idx; })
+      .sort(function (a, b) { return a - b; })
+      .map(function (x) { return { x: x, v: f(x) }; });
+
+    var days = optDaysLeft(expiry);
+
+    // ---------- 图 ----------
+    var W = 320, H = 152, L = 38, R = 10, T = 16, B = 20;
+    var vmin = Math.min(minV, 0);
+    var vmax = Math.max(maxV, 0);
+    // 上行无上限时，不让远端的高收益把整张图压扁
+    if (infProfit) {
+      vmax = Math.min(vmax, Math.max(f(maxK) * 1.15, Math.abs(minV) * 1.5));
+    }
+    if (vmax === vmin) { vmax += 1000; vmin -= 1000; }
+    var padY = (vmax - vmin) * 0.14;
+    vmin -= padY;
+    vmax += padY;
+
+    var X = function (x) { return L + (x - lo) / (hi - lo) * (W - L - R); };
+    var Y = function (v) { return T + (vmax - v) / (vmax - vmin) * (H - T - B); };
+    var zy = Y(0);
+
+    var line = pts.map(function (p, i) {
+      return (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p.v).toFixed(1);
+    }).join(' ');
+    var area = line +
+      ' L' + X(pts[pts.length - 1].x).toFixed(1) + ' ' + zy.toFixed(1) +
+      ' L' + X(pts[0].x).toFixed(1) + ' ' + zy.toFixed(1) + ' Z';
+
+    var marks = '';
+    strikes.forEach(function (K) {
+      var kx = X(K).toFixed(1);
+      marks += '<line x1="' + kx + '" y1="' + T + '" x2="' + kx + '" y2="' + (H - B) +
+        '" stroke="#2f3542" stroke-width="1" stroke-dasharray="3 3"/>';
+    });
+
+    if (spotYuan && spotYuan >= lo && spotYuan <= hi) {
+      var sx = X(spotYuan).toFixed(1);
+      marks += '<line x1="' + sx + '" y1="' + T + '" x2="' + sx + '" y2="' + (H - B) +
+        '" stroke="#3B6EF6" stroke-width="1.2"/>' +
+        '<text x="' + sx + '" y="' + (T - 5) + '" text-anchor="middle" font-size="8.5" fill="#3B6EF6">现价 ' +
+        fmtPx(spotYuan) + '</text>';
+    }
+
+    bes.slice(0, 3).forEach(function (b) {
+      marks += '<circle cx="' + X(b).toFixed(1) + '" cy="' + zy.toFixed(1) +
+        '" r="2.6" fill="#fff" stroke="#8b909c" stroke-width="1.2"/>';
+    });
+
+    var yl = [[vmax, Y(vmax)], [0, zy], [vmin, Y(vmin)]].map(function (pair) {
+      return '<text x="' + (L - 5) + '" y="' + (pair[1] + 3).toFixed(1) +
+        '" text-anchor="end" font-size="8.5" fill="#7b8496">' + shortMoneyShort(pair[0]) + '</text>';
+    }).join('');
+
+    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '">' +
+      '<defs>' +
+      '<clipPath id="opUp"><rect x="0" y="0" width="' + W + '" height="' + zy.toFixed(1) + '"/></clipPath>' +
+      '<clipPath id="opDn"><rect x="0" y="' + zy.toFixed(1) + '" width="' + W + '" height="' + (H - zy).toFixed(1) + '"/></clipPath>' +
+      '</defs>' +
+      '<line x1="' + L + '" y1="' + zy.toFixed(1) + '" x2="' + (W - R) + '" y2="' + zy.toFixed(1) +
+      '" stroke="#5c6478" stroke-width="1"/>' +
+      '<path d="' + area + '" fill="#d9534f" fill-opacity=".16" clip-path="url(#opUp)"/>' +
+      '<path d="' + area + '" fill="#2ea36b" fill-opacity=".16" clip-path="url(#opDn)"/>' +
+      marks + yl +
+      '<path d="' + line + '" fill="none" stroke="#e6e9ef" stroke-width="2" stroke-linejoin="round"/>' +
+      '<text x="' + L + '" y="' + (H - 5) + '" font-size="8.5" fill="#7b8496">' + fmtPx(lo) + '</text>' +
+      '<text x="' + (W - R) + '" y="' + (H - 5) + '" text-anchor="end" font-size="8.5" fill="#7b8496">' +
+      fmtPx(hi) + '</text></svg>';
+
+    $('opMeta').textContent = opts.length + ' 张 · 到期 ' + expiry.slice(5) + ' · ' + days + ' 天';
+    $('opStrikes').textContent = '行权价 ' + strikes.map(fmtPx).join(' / ') +
+      (earlier > 0 ? '；已并入更早到期的 ' + earlier + ' 张' : '');
+
+    // ---------- 指标 ----------
+    var tiles = [
+      { l: '最大盈利', v: infProfit ? '不封顶' : yMoney(maxV), cls: 'up' },
+      { l: '最大亏损', v: infLoss ? '不封顶' : ySigned(minV), cls: infLoss ? 'down' : toneOf(Math.round(minV * 100)) },
+      { l: '盈亏平衡', v: bes.length ? bes.slice(0, 2).map(fmtPx).join(' / ') : '无', cls: '' },
+      { l: '距到期', v: days + ' 天', cls: days <= 7 ? 'warn' : '' }
+    ];
+    $('opMetrics').innerHTML = tiles.map(function (t) {
+      return '<div class="mstat"><span>' + t.l + '</span><b class="' + (t.cls || '') + '">' + t.v + '</b></div>';
+    }).join('');
+
+    // ---------- 情景 ----------
+    var base = spotYuan || (strikes[0] + strikes[strikes.length - 1]) / 2;
+    var scens = [-0.15, -0.08, 0, 0.08, 0.15];
+    var rows = scens.map(function (pct) {
+      var S = base * (1 + pct);
+      var v = f(S);
+      var name = pct === 0 ? (spotYuan ? '现价' : '中间价') : (pct < 0 ? '跌 ' + Math.abs(pct * 100) + '%' : '涨 ' + (pct * 100) + '%');
+      return '<div class="srow"><span class="sn">' + name + '</span>' +
+        '<span class="sp">' + fmtPx(S) + '</span>' +
+        '<span class="sv ' + toneOf(Math.round(v * 100)) + '">' + ySigned(v) + '</span></div>';
+    }).join('');
+    $('opScen').innerHTML = '<p class="hint" style="margin-top:10px">到期那天的盈亏，按各标的收盘价算</p>' + rows;
+
+    // ---------- 应对 ----------
+    var tips = [];
+    var hasShortCall = opts.some(function (p) { return p.option.cp !== 'put' && p.option.direction === 'short'; });
+    var hasShortPut = opts.some(function (p) { return p.option.cp === 'put' && p.option.direction === 'short'; });
+    var hasLongPut = opts.some(function (p) { return p.option.cp === 'put' && p.option.direction !== 'short'; });
+
+    if (infProfit && infLoss) tips.push('<b>两头都没有边界</b>：既没有保底也没有封顶，别用超过承受力的仓位。');
+    else if (infProfit) tips.push('<b>上行不封顶</b>：标的越涨，到期赚得越多。');
+    else if (infLoss) tips.push('<b>下行没有底</b>：标的跌得越深亏得越多，盯住保证金和强平线。');
+
+    if (!infLoss && minV < 0) {
+      var all = Math.abs(totals().all) || 0;
+      var ratio = all ? Math.abs(minV * 100) / all * 100 : 0;
+      tips.push('最差情况亏 <b>' + yMoney(-minV) + '</b>' + (ratio ? '，约占总资产 ' + ratio.toFixed(1) + '%' : '') +
+        (ratio > 8 ? '，偏重，考虑减仓或买保护。' : '。'));
+    }
+    if (hasShortCall && spots.length) tips.push('卖购 + 现货就是<b>备兑</b>：涨过行权价，现货按行权价被卖掉，上行收益封顶。');
+    else if (hasShortCall) tips.push('卖出认购是<b>义务仓</b>：涨过行权价后，每一分上涨都变成亏损。');
+    if (hasShortPut) tips.push('卖出认沽：跌破行权价就按行权价接货，先确认现金够不够接。');
+    if (hasLongPut && spots.length) {
+      tips.push('买沽 + 现货就是<b>保险</b>：跌破行权价以后，总亏损封顶在 ' + yMoney(-minV) + '。');
+    }
+
+    if (days <= 7) tips.push('距到期只剩 <b>' + days + ' 天</b>，时间价值衰减最快，别在这几天赌方向。');
+    if (bes.length && spotYuan) {
+      var gap = (bes[0] - spotYuan) / spotYuan * 100;
+      tips.push('回到盈亏平衡要标的' + (gap > 0 ? '涨' : '跌') + ' <b>' + Math.abs(gap).toFixed(1) + '%</b>' +
+        '（' + fmtPx(bes[0]) + '）。');
+    }
+    if (optPick.mode === 'both' && !spot) {
+      tips.push('没找到名字对得上的 ETF，<b>期权 + 现货</b>这次只算了期权；把 ETF 名字改得和标的接近就能自动配对。');
+    }
+
+    $('opTips').innerHTML = tips.slice(0, 5).map(function (t) { return '<li>' + t + '</li>'; }).join('');
+  }
+
+  function shortMoneyShort(v) {
+    var a = Math.abs(v);
+    if (a >= 10000) return (v / 10000).toFixed(a >= 100000 ? 0 : 1) + '万';
+    return String(Math.round(v));
+  }
+
   function renderStats() {
     var list = statSeries();
     var box = $('stChart');
@@ -1427,6 +1774,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
       $('stNote').textContent = '';
       renderRiskTrend(list);
       renderMonthly();
+      renderOptionPayoff();
       return;
     }
 
@@ -1480,6 +1828,7 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
 
     renderRiskTrend(list);
     renderMonthly();
+    renderOptionPayoff();
   }
 
   function buildRiskDetail(rv) {
@@ -2884,6 +3233,27 @@ button.mini.del{background:var(--danger-soft);color:var(--danger)}
         $('bkTotal').value = '';
         $('bkInvest').value = '';
       }
+    });
+
+    // 期权到期盈亏
+    $('opGroups').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-k]');
+      if (!b) return;
+      optPick.key = b.getAttribute('data-k');
+      optPick.expiry = '';
+      renderOptionPayoff();
+    });
+    $('opExpiries').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-e]');
+      if (!b) return;
+      optPick.expiry = b.getAttribute('data-e');
+      renderOptionPayoff();
+    });
+    $('opModes').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-m]');
+      if (!b) return;
+      optPick.mode = b.getAttribute('data-m');
+      renderOptionPayoff();
     });
 
     // 导出
